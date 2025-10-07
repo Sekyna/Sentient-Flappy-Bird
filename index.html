@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sentient Flappy — Web3 (Cream & Pink)</title>
+  <style>
+    :root{--bg:#f7f3ea;--accent:#ffb6c1;--muted:#8b7b7b}
+    html,body{height:100%;margin:0;font-family:Inter,Segoe UI,Roboto,system-ui,Arial}
+    body{background:var(--bg);display:flex;align-items:center;justify-content:center;color:#333}
+    .container{width:960px;max-width:95%;display:grid;grid-template-columns:1fr 320px;gap:18px}
+    canvas{width:100%;height:auto;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.1);background:linear-gradient(180deg,#fffaf2 0%, #f2e6d9 100%);}
+    .panel{background:rgba(255,255,255,0.8);border-radius:12px;padding:14px;min-height:420px;box-shadow:0 5px 15px rgba(0,0,0,0.05)}
+    h1{margin:0;font-size:18px;color:#444}
+    .hud{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
+    button{background:transparent;border:1px solid rgba(0,0,0,0.1);padding:8px 10px;border-radius:10px;color:#555;cursor:pointer}
+    .muted{color:var(--muted);font-size:13px}
+    .big{font-size:20px}
+    .center{display:flex;align-items:center;justify-content:center}
+    .log{height:120px;overflow:auto;background:rgba(0,0,0,0.05);padding:8px;border-radius:8px;margin-top:10px;font-size:13px;color:#444}
+    .stat{margin-top:10px}
+    .wallet{display:flex;gap:8px;align-items:center}
+    .btn-cta{background:var(--accent);color:#fff; padding:8px 12px;border-radius:10px;border:none;font-weight:600}
+    .small{font-size:12px}
+    .credits{font-size:12px;color:var(--muted);margin-top:12px}
+    a{color:var(--accent)}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div>
+      <canvas id="game" width="800" height="600"></canvas>
+      <div style="display:flex;justify-content:space-between;margin-top:8px">
+        <div class="muted small">Sentient Flappy — Cream & Baby Pink Edition</div>
+        <div class="muted small">Controls: Click / Space to flap</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h1>Sentient Flappy — Cream & Pink</h1>
+      <div class="hud">
+        <div>
+          <div class="big">Score: <span id="score">0</span></div>
+          <div class="muted small">Best: <span id="best">0</span></div>
+        </div>
+        <div class="wallet">
+          <button id="connect">Connect Wallet</button>
+          <div id="addr" class="muted small">Not connected</div>
+        </div>
+      </div>
+
+      <div class="stat">
+        <button id="start" class="btn-cta">Start / Restart</button>
+        <button id="submit" style="margin-left:8px">Submit Score (sign)</button>
+      </div>
+
+      <div class="log" id="aiLog">Initializing sentience...</div>
+
+      <div class="credits">The bird learns from your play (localStorage). Web3 actions are simulated (signature only).</div>
+
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6/dist/ethers.umd.min.js"></script>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    let W = canvas.width, H = canvas.height;
+
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const aiLog = document.getElementById('aiLog');
+    const connectBtn = document.getElementById('connect');
+    const addrEl = document.getElementById('addr');
+    const submitBtn = document.getElementById('submit');
+    const startBtn = document.getElementById('start');
+
+    let bird = { x:150, y: H/2, vy:0, r:18 };
+    let gravity = 0.55, flapPower = -9;
+    let pipes = [];
+    let pipeGap = 150;
+    let pipeSpeed = 2.2;
+    let frame = 0;
+    let score = 0, best = parseInt(localStorage.getItem('sf_best')||0);
+    bestEl.textContent = best;
+    let running = false, gameOver=false;
+
+    const brainKey = 'sf_brain_v1';
+    let brain = JSON.parse(localStorage.getItem(brainKey) || JSON.stringify({avgReaction: 250, plays:0}));
+
+    function aiSay(text){
+      const p = document.createElement('div');
+      p.textContent = `[${new Date().toLocaleTimeString()}] ${text}`;
+      aiLog.prepend(p);
+      while(aiLog.childElementCount>15) aiLog.removeChild(aiLog.lastChild);
+    }
+
+    aiSay('Boot complete. Identity: SENT-01');
+
+    function reset(){
+      bird = { x:150, y:H/2, vy:0, r:18 };
+      pipes = [];
+      frame = 0;
+      score = 0;
+      scoreEl.textContent = score;
+      running = true; gameOver = false;
+      aiSay('Game started. Let’s see how you fly today.');
+    }
+
+    function spawnPipe(){
+      const top = 80 + Math.random()*(H - 200 - pipeGap);
+      pipes.push({x:W + 40, top, passed:false});
+    }
+
+    function update(){
+      if(!running) return;
+      frame++;
+      bird.vy += gravity;
+      bird.y += bird.vy;
+      if(frame%95 === 0) spawnPipe();
+      for(let p of pipes){
+        p.x -= pipeSpeed;
+        if(!p.passed && p.x + 30 < bird.x){ p.passed = true; score++; scoreEl.textContent = score; aiSay('Score++'); }
+      }
+      pipes = pipes.filter(p => p.x > -80);
+
+      if(bird.y + bird.r > H || bird.y - bird.r < 0) die();
+      for(let p of pipes){
+        if(bird.x + bird.r > p.x && bird.x - bird.r < p.x + 60){
+          if(bird.y - bird.r < p.top || bird.y + bird.r > p.top + pipeGap) die();
+        }
+      }
+    }
+
+    function die(){
+      if(!running) return;
+      running = false; gameOver = true;
+      aiSay('Ouch! That hurt. Try again.');
+      if(score > best){ best = score; localStorage.setItem('sf_best', best); bestEl.textContent = best; aiSay('New record!'); }
+    }
+
+    function draw(){
+      ctx.clearRect(0,0,W,H);
+      for(let p of pipes){
+        ctx.fillStyle = '#e5c4a1';
+        ctx.fillRect(p.x, 0, 60, p.top);
+        ctx.fillRect(p.x, p.top + pipeGap, 60, H - (p.top + pipeGap));
+      }
+
+      // Pink (baby pink) bird
+      ctx.save();
+      ctx.beginPath();ctx.arc(bird.x, bird.y, bird.r, 0, Math.PI*2);ctx.fillStyle = 'rgba(255,182,193,0.3)';ctx.fill();
+      ctx.beginPath();ctx.arc(bird.x, bird.y, bird.r-2, 0, Math.PI*2);ctx.fillStyle = '#ffb6c1';ctx.fill();
+      ctx.beginPath();ctx.arc(bird.x+6, bird.y-4, 5, 0, Math.PI*2);ctx.fillStyle='#fff';ctx.fill();
+      ctx.beginPath();ctx.arc(bird.x+7, bird.y-5, 2, 0, Math.PI*2);ctx.fillStyle='#ff69b4';ctx.fill();
+      ctx.restore();
+
+      ctx.fillStyle = '#333';ctx.font = '18px sans-serif';ctx.fillText('Score: ' + score, 20,30);
+
+      if(!running){
+        ctx.fillStyle = 'rgba(0,0,0,0.2)';
+        ctx.fillRect(W/2 - 200, H/2 - 60, 400, 120);
+        ctx.fillStyle = '#333';ctx.textAlign='center';ctx.font='22px sans-serif';
+        ctx.fillText(gameOver?('Game Over — Score ' + score):'Click or press Space to Start', W/2, H/2);
+        ctx.textAlign='left';
+      }
+    }
+
+    function flap(){
+      if(!running){ reset(); }
+      bird.vy = flapPower;
+    }
+    window.addEventListener('keydown', e => { if(e.code==='Space') { e.preventDefault(); flap(); } });
+    canvas.addEventListener('pointerdown', ()=>{ flap(); });
+
+    function loop(){ update(); draw(); requestAnimationFrame(loop); }
+    loop();
+
+    let provider=null, signer=null, userAddr=null;
+    async function connectWallet(){
+      if(window.ethereum){
+        provider = new ethers.BrowserProvider(window.ethereum);
+        try{
+          await provider.send('eth_requestAccounts', []);
+          signer = await provider.getSigner();
+          userAddr = await signer.getAddress();
+          addrEl.textContent = userAddr.slice(0,6) + '...' + userAddr.slice(-4);
+          aiSay('Wallet connected: ' + addrEl.textContent);
+        }catch(e){ aiSay('Wallet connection failed.'); }
+      }else{
+        aiSay('No Ethereum provider detected.');
+      }
+    }
+
+    connectBtn.addEventListener('click', connectWallet);
+
+    submitBtn.addEventListener('click', async ()=>{
+      if(!signer){ aiSay('Connect wallet first.'); return; }
+      if(gameOver===false && running===true){ aiSay('Finish the run first.'); return; }
+      const payload = `SentientFlappy: ${userAddr} score=${score} ts=${Date.now()}`;
+      try{
+        const sig = await signer.signMessage(payload);
+        aiSay('Score signed successfully.');
+        console.log({payload,sig});
+      }catch(e){ aiSay('Signing failed.'); }
+    });
+
+    startBtn.addEventListener('click', ()=>{ reset(); });
+  </script>
+</body>
+</html>
